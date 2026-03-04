@@ -1,0 +1,12 @@
+{
+  "name": "magi-echo-server",
+  "version": "0.1.0",
+  "description": "WebSocket echo server for T5/T6 hardware tests",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

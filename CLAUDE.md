@@ -1,0 +1,94 @@
+# Magi Assistant Smart Glasses
+
+## Project
+
+Android multi-module Gradle project for VITURE Pro Neckband smart glasses.
+The `:test-app` module is the hardware validation app (tests T1-T6).
+The frozen test contract lives at wiki card ID 11279:
+`Tools+Magi Assistant Smart Glasses+Hardware Test Contract`
+
+## Modules
+
+| Module | Type | Purpose |
+|--------|------|---------|
+| `:core` | Android library | Telemetry, WebSocket, foreground service, thermal monitor |
+| `:test-app` | Android app | Hardware test UI (T1-T6) with Jetpack Compose |
+| `:glasses` | Android library | Placeholder — future XR HUD |
+| `:phone` | Android library | Placeholder — future phone companion |
+
+## Toolchain
+
+- **AGP** 8.13.2, **Kotlin** 2.1.10, **Gradle** 8.13, **Compose BOM** 2025.01.01
+- **OkHttp** 4.12.0, **Min SDK** 28, **Compile/Target SDK** 35
+- **JDK**: Android Studio bundled JBR (JDK 21) at `E:\Program Files\Android\Android Studio\jbr`
+- **Android SDK**: `C:\Users\Lake\AppData\Local\Android\Sdk` (set in `local.properties`)
+
+## Build
+
+```bash
+# Set JDK (required — system Java is JRE 8)
+export JAVA_HOME="/e/Program Files/Android/Android Studio/jbr"
+export PATH="$JAVA_HOME/bin:$PATH"
+
+# Build
+./gradlew :test-app:assembleDebug
+
+# APK output
+# test-app/build/outputs/apk/debug/test-app-debug.apk
+```
+
+PowerShell equivalent:
+```powershell
+$env:JAVA_HOME='E:\Program Files\Android\Android Studio\jbr'
+$env:Path="$env:JAVA_HOME\bin;$env:Path"
+./gradlew :test-app:assembleDebug
+```
+
+## Deploy & Test
+
+```bash
+# Install on VITURE Pro Neckband (connected via ADB)
+adb install test-app/build/outputs/apk/debug/test-app-debug.apk
+adb shell am start -n com.magi.testapp/.MainActivity
+
+# Pull telemetry logs after testing
+adb pull /sdcard/Android/data/com.magi.testapp/files/magi-test/ ./test-results/
+```
+
+## Echo Server (for T5/T6)
+
+```bash
+cd tools/echo-server
+npm install
+npm start    # Listens on ws://0.0.0.0:9090
+```
+
+In the app, enter the server's Tailscale IP: `ws://<tailscale-ip>:9090`
+
+## Conventions
+
+- **No serialization libraries** — manual JSON via `TelemetrySerializer` (StringBuilder)
+- **NDJSON telemetry** — one JSON line per event, written via coroutine Channel to app-specific external storage
+- **Dark theme only** — pure black background for OLED XR display
+- **Monospace font** — default UI font for test readability
+- **App-specific storage** — `getExternalFilesDir(null)/magi-test/`, no MANAGE_EXTERNAL_STORAGE needed
+- **Runtime permissions** — RECORD_AUDIO and POST_NOTIFICATIONS requested on launch
+
+## Key Architecture Decisions
+
+- `TelemetryLogger` takes a `Context` param (for storage path), initialized in `MagiTestApplication.onCreate()`
+- `TestForegroundService` exposes live state via companion `StateFlow`s — UI collects, never creates its own WakeLock
+- `ThermalMonitor.getThermalStatus()` guards `PowerManager.currentThermalStatus` with API 29 check (minSdk is 28)
+- `MagiWebSocketClient` auto-reconnects on failure with 2s delay
+- T4 auto-stop at 45 min cancels both load and sampling jobs
+
+## Test Screens
+
+| Test | Screen | What it does |
+|------|--------|-------------|
+| T1 | Button Keycodes | `dispatchKeyEvent` → SharedFlow → live log + counters |
+| T2 | Touchpad Gestures | GestureDetector classification + raw MotionEvent capture |
+| T3 | Font Legibility | 18 conditions (6 sizes x 3 colors), PASS/FAIL per condition |
+| T4 | Thermal Endurance | 45 min load (audio + rendering), 30s sampling, temp curve |
+| T5 | Network/Routing | WebSocket ping RTT, packet loss, Tailscale detection, reconnect test |
+| T6 | FG Service | WakeLock + heartbeat + screen state, service-backed live dashboard |
