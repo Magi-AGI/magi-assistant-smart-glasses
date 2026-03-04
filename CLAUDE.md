@@ -44,16 +44,56 @@ $env:Path="$env:JAVA_HOME\bin;$env:Path"
 ./gradlew :test-app:assembleDebug
 ```
 
-## Deploy & Test
+## Connect to VITURE Pro Neckband (Wireless ADB)
 
-```bash
-# Install on VITURE Pro Neckband (connected via ADB)
-adb install test-app/build/outputs/apk/debug/test-app-debug.apk
-adb shell am start -n com.magi.testapp/.MainActivity
+The neckband has no USB ADB — use **Wireless Debugging** over Wi-Fi.
+ADB binary is at: `C:\Users\Lake\AppData\Local\Android\Sdk\platform-tools\adb.exe`
+
+### One-time setup
+
+1. On the neckband: **Settings → About Neckband → tap "Build number" 7 times** to unlock Developer Options
+2. **Settings → System → Developer options → enable "Wireless debugging"** → tap Allow
+   - If in SpaceWalker mode, the Allow prompt may not be clickable via hand tracking.
+     Use the VITURE Neckband Remote phone app, or switch to Android Mode
+     (press bottom-left physical button → quick settings → rightmost option)
+3. In **Developer options → Wireless debugging → "Pair device with pairing code"**
+   — note the pairing code and IP:port shown on screen
+
+### Pair and connect (PowerShell)
+
+```powershell
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+
+# Pair (one-time) — use the IP:port and code shown on neckband
+& $adb pair <ip>:<pairing-port>    # enter pairing code when prompted
+
+# Connect (each session) — use the IP:port from the Wireless debugging screen
+# (this is a DIFFERENT port than the pairing port)
+& $adb connect <ip>:<connect-port>
+
+# Verify
+& $adb devices -l
+```
+
+### Deploy
+
+```powershell
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+
+# Install
+& $adb install test-app/build/outputs/apk/debug/test-app-debug.apk
+
+# Launch
+& $adb shell am start -n com.magi.testapp/.MainActivity
 
 # Pull telemetry logs after testing
-adb pull /sdcard/Android/data/com.magi.testapp/files/magi-test/ ./test-results/
+& $adb pull /sdcard/Android/data/com.magi.testapp/files/magi-test/ ./test-results/
 ```
+
+### Android Studio
+
+To see the neckband in Android Studio's device list: pair + connect via wireless ADB
+first (as above), then it will appear under **Running Devices**.
 
 ## Echo Server (for T5/T6)
 

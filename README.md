@@ -26,25 +26,39 @@ The `test-app` is designed to run on the VITURE Pro Neckband to validate the har
 ```
 The APK will be generated at `test-app/build/outputs/apk/debug/test-app-debug.apk`.
 
-### Execution
+### Connect to VITURE Pro Neckband
 
-1. **Echo Server (for T5):**
-   Run the echo server on your PC (or any machine reachable via Tailscale):
+The neckband uses **Wireless ADB** (no USB ADB support).
+
+1. On neckband: **Settings → About Neckband → tap "Build number" 7 times**
+2. **Settings → System → Developer options → enable "Wireless debugging"** → Allow
+3. **Wireless debugging → "Pair device with pairing code"** — note the code and IP:port
+
+```bash
+adb pair <ip>:<pairing-port>       # enter pairing code when prompted (one-time)
+adb connect <ip>:<connect-port>    # different port than pairing — shown on Wireless debugging screen
+adb devices -l                     # verify connection
+```
+
+Once connected, the neckband also appears in Android Studio's Running Devices list.
+
+### Deploy and Run
+
+1. **Echo Server (for T5/T6):**
+   Run on your PC (or any machine reachable via Tailscale):
    ```bash
    cd tools/echo-server
    npm install
-   npm start
+   npm start   # → ws://0.0.0.0:9090
    ```
-   Note the IP address of the machine.
 
-2. **Install and Run:**
+2. **Install and launch:**
    ```bash
    adb install test-app/build/outputs/apk/debug/test-app-debug.apk
    adb shell am start -n com.magi.testapp/.MainActivity
    ```
 
-3. **Telemetry Extraction:**
-   After running the tests, pull the NDJSON telemetry files from the neckband:
+3. **Pull telemetry after testing:**
    ```bash
    adb pull /sdcard/Android/data/com.magi.testapp/files/magi-test/ ./test-results/
    ```
