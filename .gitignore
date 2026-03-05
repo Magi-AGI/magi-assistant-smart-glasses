@@ -17,3 +17,7 @@ phone/build/
 
 # Node
 tools/echo-server/node_modules/
+tools/echo-server/package-lock.json
+
+# Raw telemetry dumps from device
+test-results/

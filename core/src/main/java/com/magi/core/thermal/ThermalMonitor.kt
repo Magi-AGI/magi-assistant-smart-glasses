@@ -56,17 +56,25 @@ class ThermalMonitor(private val context: Context) {
 
     /** Battery percentage 0-100 */
     fun getBatteryPct(): Int {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        return if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        return try {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        } catch (_: Exception) {
+            -1
+        }
     }
 
     /** Battery temperature in °C */
     fun getBatteryTempC(): Float {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-        return tenths / 10f
+        return try {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+            tenths / 10f
+        } catch (_: Exception) {
+            0f
+        }
     }
 
     /** Runtime memory usage in MB */

@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,7 +44,7 @@ fun T5Screen(env: String) {
     val logger = MagiTestApplication.instance.logger
     val scope = rememberCoroutineScope()
 
-    var serverUrl by remember { mutableStateOf("ws://100.64.0.1:9090") }
+    var serverUrl by remember { mutableStateOf("ws://10.0.0.52:9090") }
     var connected by remember { mutableStateOf(false) }
     var latencyMs by remember { mutableLongStateOf(0L) }
     var minLatency by remember { mutableLongStateOf(Long.MAX_VALUE) }
@@ -90,6 +91,18 @@ fun T5Screen(env: String) {
                 routeTable = null
             )
         )
+    }
+
+    // Monitor WebSocket state changes for error feedback
+    LaunchedEffect(Unit) {
+        wsClient.state.collect { state ->
+            when (state) {
+                is WebSocketState.Connecting -> addLog("Connecting to $serverUrl...")
+                is WebSocketState.Connected -> addLog("Connected!")
+                is WebSocketState.Failed -> addLog("FAILED: ${state.reason}")
+                is WebSocketState.Disconnected -> if (connected) addLog("Disconnected")
+            }
+        }
     }
 
     DisposableEffect(Unit) {

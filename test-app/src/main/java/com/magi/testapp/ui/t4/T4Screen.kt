@@ -39,6 +39,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class ThermalSample(
+    val cpu: Float, val bPct: Int, val bTemp: Float,
+    val status: Int, val mem: Int, val freq: Int?
+)
 
 @Composable
 fun T4Screen(env: String) {
@@ -84,52 +90,71 @@ fun T4Screen(env: String) {
                         MediaRecorder.AudioSource.MIC, 16000,
                         AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize
                     )
-                    recorder.startRecording()
-                    val buf = ShortArray(bufSize)
-                    while (isActive) {
-                        recorder.read(buf, 0, buf.size)
+                    if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                        recorder.release()
+                    } else {
+                        recorder.startRecording()
+                        val buf = ShortArray(bufSize)
+                        while (isActive) {
+                            recorder.read(buf, 0, buf.size)
+                        }
+                        recorder.stop()
+                        recorder.release()
                     }
-                    recorder.stop()
-                    recorder.release()
                 }
-            } catch (_: SecurityException) {
-                // No RECORD_AUDIO permission — continue without audio load
+            } catch (_: Exception) {
+                // AudioRecord unavailable (no mic, no permission, etc.) — continue without audio load
             }
         }
 
         // Sampling loop (every 30s)
         sampleJob = scope.launch {
             while (isActive) {
-                val now = System.currentTimeMillis()
-                elapsedMin = (now - startTimeMs) / 60000f
-                cpuTemp = thermal.readCpuTempC() ?: 0f
-                batteryPct = thermal.getBatteryPct()
-                batteryTemp = thermal.getBatteryTempC()
-                val thermalStatus = thermal.getThermalStatus()
-                throttled = thermalStatus >= 2 // THERMAL_STATUS_MODERATE+
-                memoryMb = thermal.getMemoryMb()
-                tempHistory.add(cpuTemp)
-                sampleCount++
+                try {
+                    val now = System.currentTimeMillis()
+                    elapsedMin = (now - startTimeMs) / 60000f
 
-                logger.log(
-                    ThermalSampleEvent(
-                        cpuTempC = cpuTemp,
-                        batteryPct = batteryPct,
-                        batteryTempC = batteryTemp,
-                        cpuFreqMhz = thermal.readCpuFreqMhz(),
-                        throttled = throttled,
-                        elapsedMin = elapsedMin,
-                        processAlive = true,
-                        memoryMb = memoryMb,
-                        trimMemoryLevel = null
+                    // Read thermal data on IO thread (file I/O + registerReceiver)
+                    val sample = withContext(Dispatchers.IO) {
+                        val cpu = thermal.readCpuTempC() ?: 0f
+                        val bPct = thermal.getBatteryPct()
+                        val bTemp = thermal.getBatteryTempC()
+                        val status = thermal.getThermalStatus()
+                        val mem = thermal.getMemoryMb()
+                        val freq = thermal.readCpuFreqMhz()
+                        ThermalSample(cpu, bPct, bTemp, status, mem, freq)
+                    }
+
+                    cpuTemp = sample.cpu
+                    batteryPct = sample.bPct
+                    batteryTemp = sample.bTemp
+                    throttled = sample.status >= 2 // THERMAL_STATUS_MODERATE+
+                    memoryMb = sample.mem
+                    tempHistory.add(sample.cpu)
+                    sampleCount++
+
+                    logger.log(
+                        ThermalSampleEvent(
+                            cpuTempC = sample.cpu,
+                            batteryPct = sample.bPct,
+                            batteryTempC = sample.bTemp,
+                            cpuFreqMhz = sample.freq,
+                            throttled = throttled,
+                            elapsedMin = elapsedMin,
+                            processAlive = true,
+                            memoryMb = sample.mem,
+                            trimMemoryLevel = null
+                        )
                     )
-                )
 
-                // Stop after 45 min
-                if (elapsedMin >= 45f) {
-                    loadJob?.cancel()
-                    running = false
-                    break
+                    // Stop after 45 min
+                    if (elapsedMin >= 45f) {
+                        loadJob?.cancel()
+                        running = false
+                        break
+                    }
+                } catch (_: Exception) {
+                    // Continue sampling even if one read fails
                 }
                 delay(30_000)
             }
@@ -177,7 +202,7 @@ fun T4Screen(env: String) {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text("Battery", style = MaterialTheme.typography.labelSmall)
-                Text("$batteryPct% / %.1f°C".format(batteryTemp), style = MaterialTheme.typography.titleMedium)
+                Text("${batteryPct}%% / %.1f°C".format(batteryTemp), style = MaterialTheme.typography.titleMedium)
             }
         }
         Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
@@ -198,21 +223,22 @@ fun T4Screen(env: String) {
         Spacer(modifier = Modifier.height(12.dp))
 
         // Temperature chart
-        if (tempHistory.isNotEmpty()) {
+        val historySnapshot = tempHistory.toList()
+        if (historySnapshot.isNotEmpty()) {
             Text("Temperature Curve", style = MaterialTheme.typography.labelSmall)
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(120.dp)
             ) {
-                val maxTemp = (tempHistory.maxOrNull() ?: 50f).coerceAtLeast(50f)
-                val minTemp = (tempHistory.minOrNull() ?: 20f).coerceAtMost(20f)
+                val maxTemp = (historySnapshot.maxOrNull() ?: 50f).coerceAtLeast(50f)
+                val minTemp = (historySnapshot.minOrNull() ?: 20f).coerceAtMost(20f)
                 val range = (maxTemp - minTemp).coerceAtLeast(1f)
-                val stepX = if (tempHistory.size > 1) size.width / (tempHistory.size - 1) else size.width
-                tempHistory.forEachIndexed { i, temp ->
+                val stepX = if (historySnapshot.size > 1) size.width / (historySnapshot.size - 1) else size.width
+                historySnapshot.forEachIndexed { i, temp ->
                     if (i > 0) {
                         val x1 = (i - 1) * stepX
-                        val y1 = size.height * (1 - (tempHistory[i - 1] - minTemp) / range)
+                        val y1 = size.height * (1 - (historySnapshot[i - 1] - minTemp) / range)
                         val x2 = i * stepX
                         val y2 = size.height * (1 - (temp - minTemp) / range)
                         drawLine(
