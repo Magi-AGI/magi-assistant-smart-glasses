@@ -127,8 +127,21 @@ In the app, enter the server's Tailscale IP: `ws://<tailscale-ip>:9090`
 | Test | Screen | What it does |
 |------|--------|-------------|
 | T1 | Button Keycodes | `dispatchKeyEvent` → SharedFlow → live log + counters |
-| T2 | Touchpad Gestures | GestureDetector classification + raw MotionEvent capture |
+| T2 | Touchpad Gestures | Hover-based gesture classifier + raw MotionEvent capture |
 | T3 | Font Legibility | 18 conditions (6 sizes x 3 colors), PASS/FAIL per condition |
 | T4 | Thermal Endurance | 45 min load (audio + rendering), 30s sampling, temp curve |
 | T5 | Network/Routing | WebSocket ping RTT, packet loss, Tailscale detection, reconnect test |
 | T6 | FG Service | WakeLock + heartbeat + screen state, service-backed live dashboard |
+
+## Hardware Test Results (2026-03-06)
+
+**All tests PASS. GO for ReadOnly MVP (Phase 0.5).**
+Full results: wiki card ID 11285 (`Tools+Magi Assistant Smart Glasses+Hardware Test Results`)
+
+## VITURE-Specific Hardware Notes
+
+- **Touchpad uses HOVER events**: Swipes arrive as `ACTION_HOVER_ENTER/MOVE` pairs (pressure 0.0), NOT `DOWN/MOVE/UP`. Standard `GestureDetector.onFling()` does not fire for swipes. Use `GestureClassifier` with 150ms time-gap segmentation.
+- **Auto-shutdown**: Firmware powers off after ~5 min screen-off. Must disable in device settings for background operation.
+- **Wireless ADB only**: No USB debug port. Pair via Settings → Developer Options → Wireless Debugging.
+- **Tailscale uses `tun0`**: Not `tailscale0`. Check for 100.x.x.x addresses on `tun0` interface.
+- **Cleartext WebSocket**: Requires `network_security_config.xml` with `cleartextTrafficPermitted="true"` for `ws://`.
