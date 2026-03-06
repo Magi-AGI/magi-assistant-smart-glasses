@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +36,9 @@ class MainActivity : ComponentActivity() {
 
     private val _keyEvents = MutableSharedFlow<KeyEvent>(extraBufferCapacity = 64)
     val keyEvents = _keyEvents.asSharedFlow()
+
+    private val _motionEvents = MutableSharedFlow<MotionEvent>(extraBufferCapacity = 256)
+    val motionEvents = _motionEvents.asSharedFlow()
 
     private var selectedEnv by mutableStateOf("E1")
 
@@ -97,6 +101,17 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         _keyEvents.tryEmit(event)
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        _motionEvents.tryEmit(MotionEvent.obtain(event))
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        // Hover events (from touchpads) come through here, not dispatchTouchEvent
+        _motionEvents.tryEmit(MotionEvent.obtain(event))
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun requestRequiredPermissions() {
