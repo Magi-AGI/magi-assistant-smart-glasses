@@ -23,7 +23,7 @@ fun ConnectingScreen(
     val statusText = when (state) {
         is CoordinatorState.Connecting -> "Connecting..."
         is CoordinatorState.Authenticating -> "Authenticating..."
-        is CoordinatorState.Reconnecting -> "Reconnecting..."
+        is CoordinatorState.Reconnecting -> "Reconnecting (attempt ${state.attempt})..."
         is CoordinatorState.Failed -> "Connection failed: ${state.reason}"
         else -> "..."
     }

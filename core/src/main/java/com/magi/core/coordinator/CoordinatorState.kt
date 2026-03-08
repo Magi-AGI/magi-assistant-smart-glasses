@@ -5,6 +5,6 @@ sealed class CoordinatorState {
     data object Connecting : CoordinatorState()
     data object Authenticating : CoordinatorState()
     data object Connected : CoordinatorState()
-    data object Reconnecting : CoordinatorState()
+    data class Reconnecting(val attempt: Int = 0) : CoordinatorState()
     data class Failed(val reason: String) : CoordinatorState()
 }

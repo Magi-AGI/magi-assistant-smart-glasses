@@ -138,7 +138,7 @@ The coordinator enforces operator/viewer roles so only one device can write at a
 - `role.claim` with `force: true` → always succeeds
 - Phone can claim from glasses without force (phone priority — safety net use case)
 - Glasses cannot claim from phone without force
-- Operator disconnects → next client auto-promoted (phone preferred)
+- Operator disconnects → grace period (default 5s, env `MAGI_GRACE_DISCONNECT_MS`) before auto-promoting (phone preferred)
 - `roleVersion` increments on every role change to prevent stale events after reconnect races
 
 ### What viewers can do
@@ -151,6 +151,9 @@ The coordinator enforces operator/viewer roles so only one device can write at a
 - **Client→Server:** `role.claim { force }`, `session.raw { sessionId, data }`
 - **Server→Client:** `role.granted { role, roleVersion }`, `role.revoked { newRole, reason, roleVersion }`, `client.joined { clientId, deviceType, role }`, `client.left { clientId }`
 - **Modified:** `client.hello` adds `deviceType`, `hello.ok` adds `role`/`clients`/`roleVersion`
+
+### Protocol additions (Phase 3)
+- **Server→Client:** `session.exited { sessionId, exitCode }` — broadcast to ALL clients when a session's PTY exits
 
 ## Shared Protocol (`:core` module)
 
@@ -176,10 +179,51 @@ Safety net companion app for emergency keyboard access when the AI agent fails.
 - `ui/terminal/KeyboardInputBar.kt` — text input (operator) or "Take Control" button (viewer)
 - `ui/terminal/RoleClaimDialog.kt` — confirmation dialog for claiming operator
 
+## Phase 3: Operational Hardening
+
+### Exponential Backoff (Android `:core`)
+- `MagiWebSocketClient.scheduleReconnect()`: base 1s, 2x factor, max 30s, ±500ms jitter
+- `reconnectAttempt` resets on successful protocol handshake (`hello.ok`), NOT on socket open — prevents battery-draining rapid retry loops when TCP connects but auth fails
+- `resetBackoff()` called by `CoordinatorClient` after receiving `HelloOk`
+- `CoordinatorState.Reconnecting(attempt: Int)` — data class with attempt count (was `data object`)
+- UI shows attempt number in glasses TopBar and phone ConnectionStatusBar
+
+### Graceful Disconnect Window (Coordinator)
+- `RoleManager(graceMs)` — waits before auto-promoting after operator disconnect (default 5s, env `MAGI_GRACE_DISCONNECT_MS`)
+- During grace: new client gets operator via normal `addClient()` flow (no ID matching needed)
+- `claimOperator()` during grace cancels the timer
+- `graceMs=0` preserves instant behavior for tests
+- `onAutoPromote` callback sends `role.granted` to deferred promoted client
+
+### Orphaned Session Timeout (Coordinator)
+- `SessionManager` tracks authenticated clients via `Set<string>` keyed by real client IDs (not integer counter — avoids drift)
+- When all clients disconnect: idle timer starts per running session (default 5 min, env `MAGI_IDLE_TIMEOUT_MS`)
+- On timeout: SIGINT → wait 10s → SIGKILL if still running
+- Client reconnects: all idle/kill timers cancelled
+- Session exits naturally: clears its own timers
+
+### Emergency Signals During Grace Period
+- `session.signal` (SIGINT/SIGKILL) allowed from any authenticated client when no operator is present (e.g., during grace window)
+- Uses `requireOperatorOrNoOperator()` check — prevents "uncontrollable system" during brief disconnects
+- All other write operations (input, raw, audio) still require operator
+
+### PTY Grid Consensus (Coordinator)
+- Only operator's `client.grid` drives `resizeAll()` on PTY
+- Viewer `client.grid` stored on `ClientConnection` but ignored for resize
+- Role change (claim/auto-promote) triggers `resizeToOperator()`
+- `SessionManager.resizeAll(cols, rows)` resizes all running sessions
+
+### Session Lifecycle Events
+- `Session.onExit` callback: fires on PTY exit with `(sessionId, exitCode)`
+- `SessionManager.onSessionExit` callback: forwarded to WebSocketServer
+- `session.exited` broadcast to ALL authenticated clients (not just viewers of that session)
+- Android: `ProtocolMessage.SessionExited(sessionId, exitCode)` + parser support
+
 ## Known Phase 1 Limitations
 
 - No pre-ready audio prebuffer (first ~200ms of speech may be lost before AudioStreamReady)
-- Coordinator test suite added in Phase 2 (26 tests: 12 RoleManager unit + 14 WebSocketServer integration)
+- Coordinator test suite: 40 tests (12 RoleManager unit + 14 WebSocketServer integration + 8 GraceDisconnect unit + 6 GridConsensus integration)
+- `vitest.config.ts` excludes `dist/` to prevent duplicate test execution
 
 ## Test Screens
 

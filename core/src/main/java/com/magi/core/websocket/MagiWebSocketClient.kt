@@ -16,6 +16,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 
 class MagiWebSocketClient(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -35,6 +36,19 @@ class MagiWebSocketClient(
     private var url: String = ""
     private val shouldReconnect = AtomicBoolean(false)
     private var reconnectJob: Job? = null
+    private var reconnectAttempt: Int = 0
+
+    private val baseDelayMs = 1000L
+    private val maxDelayMs = 30_000L
+    private val jitterMs = 500L
+
+    /** Current reconnect attempt number. Resets on successful protocol handshake. */
+    val attempt: Int get() = reconnectAttempt
+
+    /** Reset backoff counter. Call after successful protocol handshake (hello.ok), not on socket open. */
+    fun resetBackoff() {
+        reconnectAttempt = 0
+    }
 
     private var onPong: ((Long) -> Unit)? = null
 
@@ -87,6 +101,7 @@ class MagiWebSocketClient(
     fun disconnect() {
         shouldReconnect.set(false)
         reconnectJob?.cancel()
+        reconnectAttempt = 0
         ws?.close(1000, "Client disconnect")
         ws = null
         _state.value = WebSocketState.Disconnected
@@ -101,8 +116,13 @@ class MagiWebSocketClient(
     private fun scheduleReconnect() {
         if (!shouldReconnect.get()) return
         reconnectJob?.cancel()
+        val exponentialDelay = baseDelayMs * (1L shl reconnectAttempt.coerceAtMost(14))
+        val cappedDelay = exponentialDelay.coerceAtMost(maxDelayMs)
+        val jitter = Random.nextLong(-jitterMs, jitterMs + 1)
+        val delayMs = (cappedDelay + jitter).coerceAtLeast(0)
+        reconnectAttempt++
         reconnectJob = scope.launch {
-            delay(2000)
+            delay(delayMs)
             if (shouldReconnect.get()) {
                 doConnect()
             }

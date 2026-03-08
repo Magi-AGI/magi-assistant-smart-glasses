@@ -23,6 +23,8 @@ object ProtocolParser {
                 "role.revoked" -> parseRoleRevoked(obj)
                 "client.joined" -> parseClientJoined(obj)
                 "client.left" -> parseClientLeft(obj)
+                "signal.accepted" -> parseSignalAccepted(obj)
+                "session.exited" -> parseSessionExited(obj)
                 else -> null
             }
         } catch (e: Exception) {
@@ -131,6 +133,20 @@ object ProtocolParser {
     private fun parseClientLeft(obj: JSONObject): ProtocolMessage.ClientLeft {
         return ProtocolMessage.ClientLeft(
             clientId = obj.getString("clientId"),
+        )
+    }
+
+    private fun parseSignalAccepted(obj: JSONObject): ProtocolMessage.SignalAccepted {
+        return ProtocolMessage.SignalAccepted(
+            sessionId = obj.getString("sessionId"),
+            signal = obj.getString("signal"),
+        )
+    }
+
+    private fun parseSessionExited(obj: JSONObject): ProtocolMessage.SessionExited {
+        return ProtocolMessage.SessionExited(
+            sessionId = obj.getString("sessionId"),
+            exitCode = obj.getInt("exitCode"),
         )
     }
 

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -42,6 +43,8 @@ class CoordinatorClient(
     private var connected = false
     private var stateCollectorJob: Job? = null
     private var messageCollectorJob: Job? = null
+    private var handshakeTimeoutJob: Job? = null
+    private val handshakeTimeoutMs = 5000L
 
     fun connect(
         serverUrl: String,
@@ -67,30 +70,27 @@ class CoordinatorClient(
             wsClient.state.collect { wsState ->
                 when (wsState) {
                     is WebSocketState.Connected -> {
-                        if (!connected) {
-                            _state.value = CoordinatorState.Authenticating
-                            sendHello()
-                        } else {
-                            // Reconnect
-                            _state.value = CoordinatorState.Authenticating
-                            sendHello()
-                        }
+                        _state.value = CoordinatorState.Authenticating
+                        sendHello()
+                        startHandshakeTimeout()
                     }
                     is WebSocketState.Connecting -> {
                         if (connected) {
-                            _state.value = CoordinatorState.Reconnecting
+                            _state.value = CoordinatorState.Reconnecting(attempt = wsClient.attempt)
                         }
                     }
                     is WebSocketState.Failed -> {
+                        handshakeTimeoutJob?.cancel()
                         if (connected) {
-                            _state.value = CoordinatorState.Reconnecting
+                            _state.value = CoordinatorState.Reconnecting(attempt = wsClient.attempt)
                         } else {
                             _state.value = CoordinatorState.Failed(wsState.reason)
                         }
                     }
                     is WebSocketState.Disconnected -> {
+                        handshakeTimeoutJob?.cancel()
                         if (connected) {
-                            _state.value = CoordinatorState.Reconnecting
+                            _state.value = CoordinatorState.Reconnecting(attempt = wsClient.attempt)
                         }
                     }
                 }
@@ -105,11 +105,14 @@ class CoordinatorClient(
 
                 // Advance state machine on hello.ok
                 if (msg is ProtocolMessage.HelloOk) {
+                    handshakeTimeoutJob?.cancel()
                     connected = true
                     currentSessionId = msg.activeSessionId
+                    wsClient.resetBackoff()
                     _state.value = CoordinatorState.Connected
                 }
                 if (msg is ProtocolMessage.Error && msg.code == "AUTH_FAILED") {
+                    handshakeTimeoutJob?.cancel()
                     _state.value = CoordinatorState.Failed("Authentication failed")
                 }
                 if (msg is ProtocolMessage.SessionSwitched) {
@@ -125,6 +128,7 @@ class CoordinatorClient(
 
     fun disconnect() {
         connected = false
+        handshakeTimeoutJob?.cancel()
         wsClient.disconnect()
         _state.value = CoordinatorState.Idle
     }
@@ -173,6 +177,16 @@ class CoordinatorClient(
 
     fun sendRaw(sessionId: String, data: String) {
         send(ProtocolMessage.SessionRaw(sessionId, data))
+    }
+
+    /** Force-close if hello.ok not received within timeout. Triggers backoff retry. */
+    private fun startHandshakeTimeout() {
+        handshakeTimeoutJob?.cancel()
+        handshakeTimeoutJob = scope.launch {
+            delay(handshakeTimeoutMs)
+            // Timed out waiting for hello.ok — force close to trigger backoff
+            wsClient.forceClose()
+        }
     }
 
     private fun sendHello() {

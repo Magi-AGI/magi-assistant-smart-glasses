@@ -35,7 +35,7 @@ fun ConnectionStatusBar(
                 is CoordinatorState.Connected -> "Connected" to MaterialTheme.colorScheme.primary
                 is CoordinatorState.Connecting -> "Connecting..." to MaterialTheme.colorScheme.secondary
                 is CoordinatorState.Authenticating -> "Authenticating..." to MaterialTheme.colorScheme.secondary
-                is CoordinatorState.Reconnecting -> "Reconnecting..." to MaterialTheme.colorScheme.secondary
+                is CoordinatorState.Reconnecting -> "Reconnecting (${connectionState.attempt})..." to MaterialTheme.colorScheme.secondary
                 is CoordinatorState.Failed -> "Failed" to MaterialTheme.colorScheme.error
                 is CoordinatorState.Idle -> "Disconnected" to Color.Gray
             }

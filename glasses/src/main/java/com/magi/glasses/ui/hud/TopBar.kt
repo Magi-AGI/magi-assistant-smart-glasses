@@ -37,7 +37,7 @@ fun TopBar(
                 is CoordinatorState.Connected -> "LIVE" to MaterialTheme.colorScheme.primary
                 is CoordinatorState.Connecting -> "CONNECTING" to MaterialTheme.colorScheme.secondary
                 is CoordinatorState.Authenticating -> "AUTH" to MaterialTheme.colorScheme.secondary
-                is CoordinatorState.Reconnecting -> "RECONNECTING" to MaterialTheme.colorScheme.secondary
+                is CoordinatorState.Reconnecting -> "RECONNECT #${connectionState.attempt}" to MaterialTheme.colorScheme.secondary
                 is CoordinatorState.Failed -> "FAILED" to MaterialTheme.colorScheme.error
                 is CoordinatorState.Idle -> "IDLE" to Color.Gray
             }

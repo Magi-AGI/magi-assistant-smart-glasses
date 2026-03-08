@@ -78,6 +78,16 @@ sealed class ProtocolMessage {
         val clientId: String,
     ) : ProtocolMessage()
 
+    data class SignalAccepted(
+        val sessionId: String,
+        val signal: String,
+    ) : ProtocolMessage()
+
+    data class SessionExited(
+        val sessionId: String,
+        val exitCode: Int,
+    ) : ProtocolMessage()
+
     // ── Client → Coordinator (serialized outbound, not parsed) ──
 
     data class ClientHello(
