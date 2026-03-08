@@ -1,4 +1,4 @@
-package com.magi.glasses.coordinator
+package com.magi.core.coordinator
 
 sealed class CoordinatorState {
     data object Idle : CoordinatorState()

@@ -7,8 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import com.magi.core.service.MagiForegroundService
 import com.magi.core.service.WakeLockManager
-import com.magi.glasses.coordinator.CoordinatorClient
-import com.magi.glasses.coordinator.CoordinatorState
+import com.magi.core.coordinator.CoordinatorClient
+import com.magi.core.coordinator.CoordinatorState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,17 +53,10 @@ class GlassesForegroundService : MagiForegroundService() {
             addAction(Intent.ACTION_SCREEN_ON)
         }
         registerReceiver(screenReceiver, filter)
-
-        // Start coordinator connection if URL provided
-        val url = intent?.getStringExtra("url") ?: ""
-        val token = intent?.getStringExtra("token") ?: ""
-        if (url.isNotEmpty() && token.isNotEmpty()) {
-            _coordinatorClient?.connect(url, token)
-        }
     }
 
     override fun onServiceStop() {
-        _coordinatorClient?.disconnect()
+        // Connection lifecycle managed by GlassesActivity
         wakeLockManager.release()
         _isRunning.value = false
         _wakelockHeld.value = false
@@ -85,11 +78,8 @@ class GlassesForegroundService : MagiForegroundService() {
         // Shared coordinator client — set by GlassesActivity before starting service
         internal var _coordinatorClient: CoordinatorClient? = null
 
-        fun start(context: Context, url: String = "", token: String = "") {
-            val intent = Intent(context, GlassesForegroundService::class.java).apply {
-                putExtra("url", url)
-                putExtra("token", token)
-            }
+        fun start(context: Context) {
+            val intent = Intent(context, GlassesForegroundService::class.java)
             context.startForegroundService(intent)
         }
 

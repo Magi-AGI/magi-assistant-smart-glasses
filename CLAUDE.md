@@ -11,10 +11,10 @@ The frozen test contract lives at wiki card ID 11279:
 
 | Module | Type | Purpose |
 |--------|------|---------|
-| `:core` | Android library | Telemetry, WebSocket, foreground service, thermal monitor |
+| `:core` | Android library | Shared protocol, coordinator client, WebSocket, foreground service, telemetry |
 | `:test-app` | Android app | Hardware test UI (T1-T6) with Jetpack Compose |
-| `:glasses` | Android library | Placeholder — future XR HUD |
-| `:phone` | Android library | Placeholder — future phone companion |
+| `:glasses` | Android app | XR HUD terminal viewer with voice input (Phase 0.5 + Phase 1) |
+| `:phone` | Android app | Phone companion — session dashboard + emergency keyboard (Phase 2) |
 
 ## Toolchain
 
@@ -30,18 +30,25 @@ The frozen test contract lives at wiki card ID 11279:
 export JAVA_HOME="/e/Program Files/Android/Android Studio/jbr"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-# Build
+# Build individual modules
 ./gradlew :test-app:assembleDebug
+./gradlew :glasses:assembleDebug
+./gradlew :phone:assembleDebug
 
-# APK output
+# Build all
+./gradlew assembleDebug
+
+# APK outputs
 # test-app/build/outputs/apk/debug/test-app-debug.apk
+# glasses/build/outputs/apk/debug/glasses-debug.apk
+# phone/build/outputs/apk/debug/phone-debug.apk
 ```
 
 PowerShell equivalent:
 ```powershell
 $env:JAVA_HOME='E:\Program Files\Android\Android Studio\jbr'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
-./gradlew :test-app:assembleDebug
+./gradlew assembleDebug
 ```
 
 ## Connect to VITURE Pro Neckband (Wireless ADB)
@@ -121,6 +128,58 @@ In the app, enter the server's Tailscale IP: `ws://<tailscale-ip>:9090`
 - `ThermalMonitor.getThermalStatus()` guards `PowerManager.currentThermalStatus` with API 29 check (minSdk is 28)
 - `MagiWebSocketClient` auto-reconnects on failure with 2s delay
 - T4 auto-stop at 45 min cancels both load and sampling jobs
+
+## Role System (Phase 2)
+
+The coordinator enforces operator/viewer roles so only one device can write at a time.
+
+### Rules
+- First authenticated client → operator automatically
+- `role.claim` with `force: true` → always succeeds
+- Phone can claim from glasses without force (phone priority — safety net use case)
+- Glasses cannot claim from phone without force
+- Operator disconnects → next client auto-promoted (phone preferred)
+- `roleVersion` increments on every role change to prevent stale events after reconnect races
+
+### What viewers can do
+- List/switch sessions, receive screen updates, see transcripts
+
+### What viewers cannot do
+- `session.input`, `session.signal`, `session.raw`, `audio.stream.start`, `audio.chunk`, `input.confirm`
+
+### Protocol additions (Phase 2)
+- **Client→Server:** `role.claim { force }`, `session.raw { sessionId, data }`
+- **Server→Client:** `role.granted { role, roleVersion }`, `role.revoked { newRole, reason, roleVersion }`, `client.joined { clientId, deviceType, role }`, `client.left { clientId }`
+- **Modified:** `client.hello` adds `deviceType`, `hello.ok` adds `role`/`clients`/`roleVersion`
+
+## Shared Protocol (`:core` module)
+
+Protocol types, parser, and serializer live in `:core` so both `:glasses` and `:phone` share them:
+- `core/.../protocol/ProtocolMessage.kt` — all message data classes
+- `core/.../protocol/ProtocolParser.kt` — JSON → data class (backward-compat: missing `role` defaults to `"operator"`)
+- `core/.../protocol/ProtocolSerializer.kt` — data class → JSON string
+- `core/.../coordinator/CoordinatorClient.kt` — WebSocket wrapper with `connect(url, token, device)`, `claimOperator(force)`, `sendRaw(sessionId, data)`
+- `core/.../coordinator/CoordinatorState.kt` — connection state sealed class
+
+## Phone App (`:phone` module)
+
+Safety net companion app for emergency keyboard access when the AI agent fails.
+
+### Key files
+- `PhoneActivity.kt` — state-driven navigation: Settings → Dashboard → Terminal
+- `PhoneStateManager.kt` — session/role state, `sendInput()`, `sendRaw()`, `claimOperator()`
+- `ui/settings/PhoneSettingsScreen.kt` — coordinator URL + token fields
+- `ui/dashboard/SessionDashboard.kt` — scrollable session list
+- `ui/dashboard/ConnectionStatusBar.kt` — connection state + role badge
+- `ui/terminal/PhoneTerminalScreen.kt` — full terminal with auto-scroll
+- `ui/terminal/SpecialKeyBar.kt` — Ctrl+C/D/Z, Tab, Esc, arrow keys (sends `session.raw`)
+- `ui/terminal/KeyboardInputBar.kt` — text input (operator) or "Take Control" button (viewer)
+- `ui/terminal/RoleClaimDialog.kt` — confirmation dialog for claiming operator
+
+## Known Phase 1 Limitations
+
+- No pre-ready audio prebuffer (first ~200ms of speech may be lost before AudioStreamReady)
+- Coordinator test suite added in Phase 2 (26 tests: 12 RoleManager unit + 14 WebSocketServer integration)
 
 ## Test Screens
 

@@ -1,9 +1,11 @@
 package com.magi.glasses.state
 
-import com.magi.glasses.coordinator.CoordinatorClient
-import com.magi.glasses.protocol.ProtocolMessage
-import com.magi.glasses.protocol.SessionInfo
+import com.magi.core.coordinator.CoordinatorClient
+import com.magi.core.protocol.ProtocolMessage
+import com.magi.core.protocol.SessionInfo
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,34 @@ class HudStateManager(
     private val _newOutputLines = MutableStateFlow(0)
     val newOutputLines: StateFlow<Int> = _newOutputLines.asStateFlow()
 
+    // Voice input state
+    private val _voiceState = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
+    val voiceState: StateFlow<VoiceInputState> = _voiceState.asStateFlow()
+
+    private val _transcript = MutableStateFlow(TranscriptState())
+    val transcript: StateFlow<TranscriptState> = _transcript.asStateFlow()
+
+    private val _signalFeedback = MutableStateFlow<String?>(null)
+    val signalFeedback: StateFlow<String?> = _signalFeedback.asStateFlow()
+
+    // Role state
+    private val _role = MutableStateFlow("operator")
+    val role: StateFlow<String> = _role.asStateFlow()
+
+    val isOperator: Boolean get() = _role.value == "operator"
+
+    /** Tracks the latest roleVersion to reject stale role messages. */
+    private var lastRoleVersion: Int = -1
+
+    /** Callback to stop active voice capture when role is revoked. */
+    var onRoleRevoked: (() -> Unit)? = null
+    var onAudioStreamReady: (() -> Unit)? = null
+    var autoSendConfidence: Float = 0.9f
+    private var dismissJob: Job? = null
+    private var signalDismissJob: Job? = null
+    private var processingTimeoutJob: Job? = null
+    private var autoSendJob: Job? = null
+
     // How many terminal lines fit on one page (updated by UI)
     private var linesPerPage: Int = 20
 
@@ -52,6 +82,8 @@ class HudStateManager(
             is ProtocolMessage.HelloOk -> {
                 _sessions.value = msg.sessions
                 _currentSessionId.value = msg.activeSessionId
+                _role.value = msg.role
+                lastRoleVersion = msg.roleVersion
             }
             is ProtocolMessage.SessionScreen -> {
                 val oldLineCount = _screen.value.lines.size
@@ -89,7 +121,174 @@ class HudStateManager(
             is ProtocolMessage.Error -> {
                 // UI will observe coordinator state for errors
             }
+            is ProtocolMessage.AudioStreamReady -> {
+                onAudioStreamReady?.invoke()
+            }
+            is ProtocolMessage.Transcript -> {
+                _transcript.value = TranscriptState(
+                    text = msg.text,
+                    confidence = msg.confidence,
+                    isFinal = msg.isFinal,
+                    seq = msg.seq,
+                    classification = msg.classification,
+                )
+                if (msg.isFinal) {
+                    processingTimeoutJob?.cancel()
+                    handleFinalTranscript(msg)
+                }
+            }
+            is ProtocolMessage.InputAccepted -> {
+                showSendingState(msg.text)
+            }
+            is ProtocolMessage.AudioStreamClosed -> {
+                when (_voiceState.value) {
+                    is VoiceInputState.Listening -> {
+                        _voiceState.value = VoiceInputState.Processing
+                        startProcessingTimeout()
+                    }
+                    is VoiceInputState.Processing -> {
+                        // Stream closed but no final transcript arrived — reset
+                        if (msg.reason == "timeout" || msg.reason == "error") {
+                            _voiceState.value = VoiceInputState.Idle
+                            processingTimeoutJob?.cancel()
+                        }
+                    }
+                    else -> {}
+                }
+            }
+            is ProtocolMessage.RoleGranted -> {
+                if (msg.roleVersion > lastRoleVersion) {
+                    lastRoleVersion = msg.roleVersion
+                    _role.value = msg.role
+                }
+            }
+            is ProtocolMessage.RoleRevoked -> {
+                if (msg.roleVersion > lastRoleVersion) {
+                    lastRoleVersion = msg.roleVersion
+                    _role.value = msg.newRole
+                    // Auto-cancel any active voice capture
+                    autoSendJob?.cancel()
+                    processingTimeoutJob?.cancel()
+                    _voiceState.value = VoiceInputState.Idle
+                    _transcript.value = TranscriptState()
+                    onRoleRevoked?.invoke()
+                }
+            }
             else -> {}
+        }
+    }
+
+    private fun handleFinalTranscript(msg: ProtocolMessage.Transcript) {
+        when (msg.classification) {
+            "deny" -> {
+                _voiceState.value = VoiceInputState.Denied(msg.text)
+                dismissJob?.cancel()
+                dismissJob = scope.launch {
+                    delay(2000)
+                    if (_voiceState.value is VoiceInputState.Denied) {
+                        _voiceState.value = VoiceInputState.Idle
+                    }
+                }
+            }
+            "confirm" -> {
+                _voiceState.value = VoiceInputState.Confirming(
+                    text = msg.text,
+                    seq = msg.seq,
+                    classification = msg.classification,
+                )
+            }
+            else -> { // "safe"
+                if (msg.confidence >= autoSendConfidence) {
+                    // Show transcript briefly before auto-sending (1.5s grace period)
+                    _voiceState.value = VoiceInputState.Confirming(
+                        text = msg.text,
+                        seq = msg.seq,
+                        classification = "auto",
+                    )
+                    autoSendJob?.cancel()
+                    autoSendJob = scope.launch {
+                        delay(1500)
+                        // Only send if still in the same confirming state (user didn't cancel)
+                        val current = _voiceState.value
+                        if (current is VoiceInputState.Confirming && current.seq == msg.seq) {
+                            coordinatorClient.confirmInput(msg.seq, "send")
+                        }
+                    }
+                } else {
+                    // Low confidence — ask for confirmation (no auto-send)
+                    _voiceState.value = VoiceInputState.Confirming(
+                        text = msg.text,
+                        seq = msg.seq,
+                        classification = msg.classification,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showSendingState(text: String) {
+        _voiceState.value = VoiceInputState.Sending(text)
+        dismissJob?.cancel()
+        dismissJob = scope.launch {
+            delay(1500)
+            if (_voiceState.value is VoiceInputState.Sending) {
+                _voiceState.value = VoiceInputState.Idle
+            }
+        }
+    }
+
+    // ── Voice input actions ──
+
+    fun onPttPressed() {
+        _voiceState.value = VoiceInputState.Listening
+        _transcript.value = TranscriptState()
+        dismissJob?.cancel()
+    }
+
+    fun onPttReleased() {
+        if (_voiceState.value is VoiceInputState.Listening) {
+            _voiceState.value = VoiceInputState.Processing
+            startProcessingTimeout()
+        }
+    }
+
+    private fun startProcessingTimeout() {
+        processingTimeoutJob?.cancel()
+        processingTimeoutJob = scope.launch {
+            delay(10_000) // 10s max wait for final transcript
+            if (_voiceState.value is VoiceInputState.Processing) {
+                _voiceState.value = VoiceInputState.Idle
+            }
+        }
+    }
+
+    fun confirmTranscript() {
+        val state = _voiceState.value
+        if (state is VoiceInputState.Confirming) {
+            autoSendJob?.cancel()
+            coordinatorClient.confirmInput(state.seq, "send")
+        }
+    }
+
+    fun cancelTranscript() {
+        val state = _voiceState.value
+        if (state is VoiceInputState.Confirming) {
+            autoSendJob?.cancel()
+            coordinatorClient.confirmInput(state.seq, "cancel")
+            _voiceState.value = VoiceInputState.Idle
+        }
+    }
+
+    fun sendSignal(signal: String) {
+        val sessionId = _currentSessionId.value
+        if (sessionId.isNotEmpty()) {
+            coordinatorClient.sendSignal(sessionId, signal)
+            _signalFeedback.value = signal
+            signalDismissJob?.cancel()
+            signalDismissJob = scope.launch {
+                delay(1000)
+                _signalFeedback.value = null
+            }
         }
     }
 

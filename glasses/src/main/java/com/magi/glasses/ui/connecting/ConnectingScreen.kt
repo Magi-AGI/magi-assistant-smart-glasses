@@ -13,7 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.magi.glasses.coordinator.CoordinatorState
+import com.magi.core.coordinator.CoordinatorState
 
 @Composable
 fun ConnectingScreen(

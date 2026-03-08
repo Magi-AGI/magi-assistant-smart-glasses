@@ -1,6 +1,6 @@
 package com.magi.glasses.state
 
-import com.magi.glasses.protocol.SessionInfo
+import com.magi.core.protocol.SessionInfo
 
 data class ScreenState(
     val sessionId: String = "",

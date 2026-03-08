@@ -1,5 +1,7 @@
 package com.magi.glasses.input
 
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 
 /**
@@ -11,8 +13,9 @@ import android.view.MotionEvent
  * - Swipe left  → previous page
  * - Swipe down  → next session
  * - Swipe up    → previous session
- * - Tap         → reserved (future: confirm)
- * - Hold        → reserved (future: cancel/back)
+ * - Tap         → snap to latest / confirm
+ * - Hold (400ms)     → SIGINT
+ * - Long hold (5.4s) → SIGKILL
  */
 class HudGestureClassifier {
 
@@ -23,6 +26,7 @@ class HudGestureClassifier {
         PREV_SESSION,
         TAP,
         HOLD,
+        LONG_HOLD,
     }
 
     private var onAction: ((HudAction) -> Unit)? = null
@@ -53,10 +57,29 @@ class HudGestureClassifier {
     // Suppress phantom tap after swipe
     private var suppressUntilUp = false
 
+    // Timed hold callbacks
+    private val handler = Handler(Looper.getMainLooper())
+    private var holdFired = false
+    private var longHoldFired = false
+    private val holdRunnable = Runnable {
+        if (touchActive && !suppressUntilUp) {
+            holdFired = true
+            onAction?.invoke(HudAction.HOLD)
+        }
+    }
+    private val longHoldRunnable = Runnable {
+        if (touchActive && holdFired && !suppressUntilUp) {
+            longHoldFired = true
+            onAction?.invoke(HudAction.LONG_HOLD)
+            suppressUntilUp = true
+        }
+    }
+
     companion object {
         private const val HOVER_GAP_MS = 150L
         private const val MIN_SWIPE_DIST = 50f
         private const val HOLD_DURATION_MS = 400L
+        private const val LONG_HOLD_DURATION_MS = 5400L // 400ms + 5000ms more
         private const val MIN_MOVE_COUNT = 2
     }
 
@@ -95,6 +118,12 @@ class HudGestureClassifier {
                 touchEndTime = event.eventTime
                 touchMoveCount = 0
                 touchActive = true
+                holdFired = false
+                longHoldFired = false
+
+                // Schedule timed hold callbacks
+                handler.postDelayed(holdRunnable, HOLD_DURATION_MS)
+                handler.postDelayed(longHoldRunnable, LONG_HOLD_DURATION_MS)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (touchActive) {
@@ -102,21 +131,36 @@ class HudGestureClassifier {
                     touchEndY = event.y
                     touchEndTime = event.eventTime
                     touchMoveCount++
+
+                    // Cancel hold timers if finger moves (swipe)
+                    val dx = touchEndX - touchStartX
+                    val dy = touchEndY - touchStartY
+                    val dist = Math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                    if (dist >= MIN_SWIPE_DIST) {
+                        cancelHoldTimers()
+                    }
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (touchActive) {
+                cancelHoldTimers()
+                if (touchActive && !holdFired && !longHoldFired) {
                     classifyTouchGesture()
-                    touchActive = false
                 }
+                touchActive = false
                 suppressUntilUp = false
             }
             MotionEvent.ACTION_CANCEL -> {
+                cancelHoldTimers()
                 touchActive = false
                 suppressUntilUp = false
             }
         }
         return true
+    }
+
+    private fun cancelHoldTimers() {
+        handler.removeCallbacks(holdRunnable)
+        handler.removeCallbacks(longHoldRunnable)
     }
 
     private fun startHoverTracking(event: MotionEvent) {
@@ -145,18 +189,14 @@ class HudGestureClassifier {
         val dx = touchEndX - touchStartX
         val dy = touchEndY - touchStartY
         val dist = Math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
-        val durationMs = touchEndTime - touchStartTime
 
         when {
             dist >= MIN_SWIPE_DIST && touchMoveCount >= MIN_MOVE_COUNT -> {
                 emitDirection(dx, dy)
                 suppressUntilUp = true
             }
-            durationMs >= HOLD_DURATION_MS && dist < MIN_SWIPE_DIST -> {
-                onAction?.invoke(HudAction.HOLD)
-                suppressUntilUp = true
-            }
-            dist < MIN_SWIPE_DIST && durationMs < HOLD_DURATION_MS -> {
+            dist < MIN_SWIPE_DIST -> {
+                // Short tap — hold timers handle hold/long-hold
                 onAction?.invoke(HudAction.TAP)
             }
         }

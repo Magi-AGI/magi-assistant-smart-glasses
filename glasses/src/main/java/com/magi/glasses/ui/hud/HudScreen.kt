@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.magi.glasses.coordinator.CoordinatorState
+import com.magi.core.coordinator.CoordinatorState
 import com.magi.glasses.state.HudStateManager
 
 @Composable
@@ -29,6 +29,10 @@ fun HudScreen(
     val currentSessionId by hudState.currentSessionId.collectAsState()
     val currentPage by hudState.currentPage.collectAsState()
     val newOutputLines by hudState.newOutputLines.collectAsState()
+    val voiceState by hudState.voiceState.collectAsState()
+    val transcript by hudState.transcript.collectAsState()
+    val signalFeedback by hudState.signalFeedback.collectAsState()
+    val role by hudState.role.collectAsState()
 
     val sessionName = sessions.find { it.id == currentSessionId }?.name ?: currentSessionId
 
@@ -45,6 +49,7 @@ fun HudScreen(
         TopBar(
             connectionState = connectionState,
             sessionName = sessionName,
+            role = role,
         )
 
         Box(
@@ -68,7 +73,25 @@ fun HudScreen(
                         .padding(8.dp),
                 )
             }
+
+            // Voice transcript overlay
+            TranscriptOverlay(
+                voiceState = voiceState,
+                transcript = transcript,
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
+
+            // Signal feedback overlay (SIGINT/SIGKILL)
+            SignalOverlay(
+                signalText = signalFeedback,
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
+
+        // Confirm bar (replaces bottom bar when confirming)
+        ConfirmBar(
+            voiceState = voiceState,
+        )
 
         BottomBar(
             currentPage = currentPage,
