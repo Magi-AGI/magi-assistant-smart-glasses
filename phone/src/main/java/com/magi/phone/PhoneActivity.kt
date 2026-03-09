@@ -48,6 +48,8 @@ class PhoneActivity : ComponentActivity() {
                 val screen by phoneState.screen.collectAsState()
                 val role by phoneState.role.collectAsState()
                 val nav by phoneState.nav.collectAsState()
+                val sessionExited by phoneState.sessionExited.collectAsState()
+                val signalFeedback by phoneState.signalFeedback.collectAsState()
 
                 when (connState) {
                     is CoordinatorState.Idle,
@@ -66,6 +68,8 @@ class PhoneActivity : ComponentActivity() {
                                     lines = screen.lines,
                                     sessionName = sessionName,
                                     isOperator = role == "operator",
+                                    sessionExited = sessionExited,
+                                    signalFeedback = signalFeedback,
                                     onSendInput = { text ->
                                         phoneState.sendInput(currentSessionId, text)
                                     },
@@ -74,6 +78,9 @@ class PhoneActivity : ComponentActivity() {
                                     },
                                     onTakeControl = {
                                         phoneState.claimOperator()
+                                    },
+                                    onRestart = {
+                                        phoneState.restartSession(currentSessionId)
                                     },
                                     onBack = {
                                         phoneState.navigateBack()

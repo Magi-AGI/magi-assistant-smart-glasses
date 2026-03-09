@@ -48,6 +48,13 @@ class HudStateManager(
     private val _signalFeedback = MutableStateFlow<String?>(null)
     val signalFeedback: StateFlow<String?> = _signalFeedback.asStateFlow()
 
+    // Per-session exit tracking
+    private val exitedSessions = mutableMapOf<String, Int>() // sessionId → exitCode
+    private val _sessionExited = MutableStateFlow<Int?>(null) // derived: current session's exit code
+    val sessionExited: StateFlow<Int?> = _sessionExited.asStateFlow()
+
+    val isCurrentSessionExited: Boolean get() = _sessionExited.value != null
+
     // Role state
     private val _role = MutableStateFlow("operator")
     val role: StateFlow<String> = _role.asStateFlow()
@@ -61,6 +68,7 @@ class HudStateManager(
     var onRoleRevoked: (() -> Unit)? = null
     var onAudioStreamReady: (() -> Unit)? = null
     var autoSendConfidence: Float = 0.9f
+    private var signalInFlight = false
     private var dismissJob: Job? = null
     private var signalDismissJob: Job? = null
     private var processingTimeoutJob: Job? = null
@@ -77,6 +85,10 @@ class HudStateManager(
         }
     }
 
+    private fun refreshSessionExited() {
+        _sessionExited.value = exitedSessions[_currentSessionId.value]
+    }
+
     private fun handleMessage(msg: ProtocolMessage) {
         when (msg) {
             is ProtocolMessage.HelloOk -> {
@@ -84,6 +96,12 @@ class HudStateManager(
                 _currentSessionId.value = msg.activeSessionId
                 _role.value = msg.role
                 lastRoleVersion = msg.roleVersion
+                // Seed exit map from session list (sessions that exited before we connected)
+                exitedSessions.clear()
+                for (s in msg.sessions) {
+                    if (s.state == "exited") exitedSessions[s.id] = -1 // exitCode unknown on reconnect
+                }
+                refreshSessionExited()
             }
             is ProtocolMessage.SessionScreen -> {
                 val oldLineCount = _screen.value.lines.size
@@ -109,6 +127,38 @@ class HudStateManager(
                     }
                 }
             }
+            is ProtocolMessage.SessionScreenDelta -> {
+                val current = _screen.value
+                if (current.sessionId == msg.sessionId && current.seq == msg.baseSeq) {
+                    // Apply delta: copy lines, overwrite changed indices
+                    val newLines = MutableList(msg.totalLines) { i ->
+                        msg.changedLines[i] ?: if (i < current.lines.size) current.lines[i] else ""
+                    }
+                    val oldLineCount = current.lines.size
+                    _screen.value = ScreenState(
+                        sessionId = msg.sessionId,
+                        lines = newLines,
+                        cursorRow = msg.cursorRow,
+                        cursorCol = msg.cursorCol,
+                        seq = msg.seq,
+                        version = msg.version,
+                        scrollbackTotalLines = current.scrollbackTotalLines,
+                        scrollbackViewportRow = current.scrollbackViewportRow,
+                    )
+                    if (_autoSnap.value) {
+                        _currentPage.value = maxPage()
+                        _newOutputLines.value = 0
+                    } else {
+                        val newLineCount = newLines.size - oldLineCount
+                        if (newLineCount > 0) {
+                            _newOutputLines.value += newLineCount
+                        }
+                    }
+                } else {
+                    // Seq mismatch — request resync
+                    coordinatorClient.requestResync(msg.sessionId)
+                }
+            }
             is ProtocolMessage.SessionListResult -> {
                 _sessions.value = msg.sessions
             }
@@ -117,9 +167,46 @@ class HudStateManager(
                 _currentPage.value = 0
                 _autoSnap.value = true
                 _newOutputLines.value = 0
+                refreshSessionExited()
+            }
+            is ProtocolMessage.SessionExited -> {
+                exitedSessions[msg.sessionId] = msg.exitCode
+                if (msg.sessionId == _currentSessionId.value) {
+                    refreshSessionExited()
+                    // Cancel active voice input
+                    autoSendJob?.cancel()
+                    processingTimeoutJob?.cancel()
+                    _voiceState.value = VoiceInputState.Idle
+                    _transcript.value = TranscriptState()
+                    onRoleRevoked?.invoke()
+                }
+                // Update session state in list
+                _sessions.value = _sessions.value.map { s ->
+                    if (s.id == msg.sessionId) SessionInfo(s.id, s.name, "exited") else s
+                }
+            }
+            is ProtocolMessage.SessionRestarted -> {
+                exitedSessions.remove(msg.sessionId)
+                refreshSessionExited()
+                // Update session state in list: exited → running
+                _sessions.value = _sessions.value.map { s ->
+                    if (s.id == msg.sessionId) SessionInfo(s.id, s.name, "running") else s
+                }
+            }
+            is ProtocolMessage.SignalAccepted -> {
+                // ACK received — optimistic flash already showing
+                signalInFlight = false
             }
             is ProtocolMessage.Error -> {
-                // UI will observe coordinator state for errors
+                if (signalInFlight && msg.code == "SESSION_ERROR") {
+                    signalInFlight = false
+                    _signalFeedback.value = "FAILED"
+                    signalDismissJob?.cancel()
+                    signalDismissJob = scope.launch {
+                        delay(2000)
+                        _signalFeedback.value = null
+                    }
+                }
             }
             is ProtocolMessage.AudioStreamReady -> {
                 onAudioStreamReady?.invoke()
@@ -280,14 +367,19 @@ class HudStateManager(
     }
 
     fun sendSignal(signal: String) {
+        if (_sessionExited.value != null) return
         val sessionId = _currentSessionId.value
         if (sessionId.isNotEmpty()) {
             coordinatorClient.sendSignal(sessionId, signal)
+            signalInFlight = true
             _signalFeedback.value = signal
             signalDismissJob?.cancel()
             signalDismissJob = scope.launch {
                 delay(1000)
-                _signalFeedback.value = null
+                if (_signalFeedback.value == signal) {
+                    _signalFeedback.value = null
+                }
+                signalInFlight = false
             }
         }
     }

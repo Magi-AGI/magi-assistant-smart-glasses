@@ -88,6 +88,21 @@ sealed class ProtocolMessage {
         val exitCode: Int,
     ) : ProtocolMessage()
 
+    data class SessionScreenDelta(
+        val sessionId: String,
+        val changedLines: Map<Int, String>,
+        val cursorRow: Int,
+        val cursorCol: Int,
+        val totalLines: Int,
+        val baseSeq: Int,
+        val seq: Int,
+        val version: Int,
+    ) : ProtocolMessage()
+
+    data class SessionRestarted(
+        val sessionId: String,
+    ) : ProtocolMessage()
+
     // ── Client → Coordinator (serialized outbound, not parsed) ──
 
     data class ClientHello(

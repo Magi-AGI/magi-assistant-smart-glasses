@@ -25,6 +25,8 @@ object ProtocolParser {
                 "client.left" -> parseClientLeft(obj)
                 "signal.accepted" -> parseSignalAccepted(obj)
                 "session.exited" -> parseSessionExited(obj)
+                "session.screen.delta" -> parseSessionScreenDelta(obj)
+                "session.restarted" -> parseSessionRestarted(obj)
                 else -> null
             }
         } catch (e: Exception) {
@@ -147,6 +149,32 @@ object ProtocolParser {
         return ProtocolMessage.SessionExited(
             sessionId = obj.getString("sessionId"),
             exitCode = obj.getInt("exitCode"),
+        )
+    }
+
+    private fun parseSessionScreenDelta(obj: JSONObject): ProtocolMessage.SessionScreenDelta {
+        val changedObj = obj.getJSONObject("changedLines")
+        val changedLines = mutableMapOf<Int, String>()
+        val keys = changedObj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            changedLines[key.toInt()] = changedObj.getString(key)
+        }
+        return ProtocolMessage.SessionScreenDelta(
+            sessionId = obj.getString("sessionId"),
+            changedLines = changedLines,
+            cursorRow = obj.getInt("cursorRow"),
+            cursorCol = obj.getInt("cursorCol"),
+            totalLines = obj.getInt("totalLines"),
+            baseSeq = obj.getInt("baseSeq"),
+            seq = obj.getInt("seq"),
+            version = obj.getInt("version"),
+        )
+    }
+
+    private fun parseSessionRestarted(obj: JSONObject): ProtocolMessage.SessionRestarted {
+        return ProtocolMessage.SessionRestarted(
+            sessionId = obj.getString("sessionId"),
         )
     }
 

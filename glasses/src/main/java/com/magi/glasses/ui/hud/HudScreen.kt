@@ -32,6 +32,7 @@ fun HudScreen(
     val voiceState by hudState.voiceState.collectAsState()
     val transcript by hudState.transcript.collectAsState()
     val signalFeedback by hudState.signalFeedback.collectAsState()
+    val sessionExited by hudState.sessionExited.collectAsState()
     val role by hudState.role.collectAsState()
 
     val sessionName = sessions.find { it.id == currentSessionId }?.name ?: currentSessionId
@@ -84,6 +85,12 @@ fun HudScreen(
             // Signal feedback overlay (SIGINT/SIGKILL)
             SignalOverlay(
                 signalText = signalFeedback,
+                modifier = Modifier.align(Alignment.Center),
+            )
+
+            // Session exited overlay (persistent)
+            SessionExitedOverlay(
+                exitCode = sessionExited,
                 modifier = Modifier.align(Alignment.Center),
             )
         }

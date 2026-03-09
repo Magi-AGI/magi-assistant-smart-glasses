@@ -4,6 +4,8 @@ import com.magi.core.coordinator.CoordinatorClient
 import com.magi.core.protocol.ProtocolMessage
 import com.magi.core.protocol.SessionInfo
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +43,17 @@ class PhoneStateManager(
     private val _nav = MutableStateFlow(PhoneNav.Dashboard)
     val nav: StateFlow<PhoneNav> = _nav.asStateFlow()
 
+    // Per-session exit tracking
+    private val exitedSessions = mutableMapOf<String, Int>()
+    private val _sessionExited = MutableStateFlow<Int?>(null)
+    val sessionExited: StateFlow<Int?> = _sessionExited.asStateFlow()
+
+    // Signal feedback
+    private val _signalFeedback = MutableStateFlow<String?>(null)
+    val signalFeedback: StateFlow<String?> = _signalFeedback.asStateFlow()
+    private var signalDismissJob: Job? = null
+    private var signalInFlight = false
+
     val isOperator: Boolean get() = _role.value == "operator"
 
     /** Tracks the latest roleVersion to reject stale role messages. */
@@ -57,6 +70,10 @@ class PhoneStateManager(
         }
     }
 
+    private fun refreshSessionExited() {
+        _sessionExited.value = exitedSessions[_currentSessionId.value]
+    }
+
     private fun handleMessage(msg: ProtocolMessage) {
         when (msg) {
             is ProtocolMessage.HelloOk -> {
@@ -64,6 +81,12 @@ class PhoneStateManager(
                 _currentSessionId.value = msg.activeSessionId
                 _role.value = msg.role
                 lastRoleVersion = msg.roleVersion
+                // Seed exit map from session list (sessions that exited before we connected)
+                exitedSessions.clear()
+                for (s in msg.sessions) {
+                    if (s.state == "exited") exitedSessions[s.id] = -1 // exitCode unknown on reconnect
+                }
+                refreshSessionExited()
             }
             is ProtocolMessage.SessionScreen -> {
                 val state = PhoneScreenState(
@@ -81,6 +104,30 @@ class PhoneStateManager(
                     _screen.value = state
                 }
             }
+            is ProtocolMessage.SessionScreenDelta -> {
+                val cached = screensBySession[msg.sessionId]
+                if (cached != null && cached.seq == msg.baseSeq) {
+                    // Apply delta
+                    val newLines = MutableList(msg.totalLines) { i ->
+                        msg.changedLines[i] ?: if (i < cached.lines.size) cached.lines[i] else ""
+                    }
+                    val updated = PhoneScreenState(
+                        sessionId = msg.sessionId,
+                        lines = newLines,
+                        cursorRow = msg.cursorRow,
+                        cursorCol = msg.cursorCol,
+                        seq = msg.seq,
+                        version = msg.version,
+                    )
+                    screensBySession[msg.sessionId] = updated
+                    if (msg.sessionId == _currentSessionId.value) {
+                        _screen.value = updated
+                    }
+                } else {
+                    // Seq mismatch — request resync
+                    coordinatorClient.requestResync(msg.sessionId)
+                }
+            }
             is ProtocolMessage.SessionListResult -> {
                 _sessions.value = msg.sessions
             }
@@ -88,6 +135,7 @@ class PhoneStateManager(
                 _currentSessionId.value = msg.sessionId
                 // Restore cached screen for the new session, or empty
                 _screen.value = screensBySession[msg.sessionId] ?: PhoneScreenState()
+                refreshSessionExited()
             }
             is ProtocolMessage.RoleGranted -> {
                 if (msg.roleVersion > lastRoleVersion) {
@@ -101,7 +149,48 @@ class PhoneStateManager(
                     _role.value = msg.newRole
                 }
             }
+            is ProtocolMessage.SessionExited -> {
+                exitedSessions[msg.sessionId] = msg.exitCode
+                if (msg.sessionId == _currentSessionId.value) {
+                    refreshSessionExited()
+                }
+                _sessions.value = _sessions.value.map { s ->
+                    if (s.id == msg.sessionId) SessionInfo(s.id, s.name, "exited") else s
+                }
+            }
+            is ProtocolMessage.SessionRestarted -> {
+                exitedSessions.remove(msg.sessionId)
+                refreshSessionExited()
+                // Clear cached screen for that session
+                screensBySession.remove(msg.sessionId)
+                if (msg.sessionId == _currentSessionId.value) {
+                    _screen.value = PhoneScreenState()
+                }
+                // Update session state in list: exited → running
+                _sessions.value = _sessions.value.map { s ->
+                    if (s.id == msg.sessionId) SessionInfo(s.id, s.name, "running") else s
+                }
+            }
+            is ProtocolMessage.SignalAccepted -> {
+                signalInFlight = false
+                _signalFeedback.value = msg.signal
+                signalDismissJob?.cancel()
+                signalDismissJob = scope.launch {
+                    delay(2000)
+                    _signalFeedback.value = null
+                }
+            }
             is ProtocolMessage.Error -> {
+                // Signal failure feedback — only when a signal is actually in-flight
+                if (signalInFlight && msg.code == "SESSION_ERROR") {
+                    signalInFlight = false
+                    _signalFeedback.value = "FAILED"
+                    signalDismissJob?.cancel()
+                    signalDismissJob = scope.launch {
+                        delay(3000)
+                        _signalFeedback.value = null
+                    }
+                }
                 // Rollback optimistic session switch on failure
                 if (msg.code == "SESSION_NOT_FOUND" && _nav.value == PhoneNav.Terminal) {
                     _currentSessionId.value = previousSessionId
@@ -122,6 +211,7 @@ class PhoneStateManager(
         _screen.value = screensBySession[sessionId] ?: PhoneScreenState()
         coordinatorClient.switchSession(sessionId)
         _nav.value = PhoneNav.Terminal
+        refreshSessionExited()
     }
 
     /** Navigate back to the dashboard. */
@@ -145,8 +235,18 @@ class PhoneStateManager(
         coordinatorClient.sendRaw(sessionId, data)
     }
 
+    fun sendSignal(sessionId: String, signal: String) {
+        if (_sessionExited.value != null) return
+        coordinatorClient.sendSignal(sessionId, signal)
+        signalInFlight = true
+    }
+
     fun claimOperator(force: Boolean = false) {
         coordinatorClient.claimOperator(force)
+    }
+
+    fun restartSession(sessionId: String) {
+        coordinatorClient.restartSession(sessionId)
     }
 }
 

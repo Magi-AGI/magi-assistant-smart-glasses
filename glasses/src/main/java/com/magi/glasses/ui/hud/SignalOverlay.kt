@@ -33,11 +33,13 @@ fun SignalOverlay(
     var visible by remember { mutableStateOf(false) }
     var displayText by remember { mutableStateOf("") }
 
+    val isFailed = displayText == "FAILED"
+
     LaunchedEffect(signalText) {
         if (signalText != null) {
             displayText = signalText
             visible = true
-            delay(1000)
+            delay(if (signalText == "FAILED") 2000L else 1000L)
             visible = false
         }
     }
@@ -50,12 +52,15 @@ fun SignalOverlay(
     ) {
         Box(
             modifier = Modifier
-                .background(Color(0xCCCC0000), RoundedCornerShape(4.dp))
+                .background(
+                    if (isFailed) Color(0xCC660000) else Color(0xCCCC0000),
+                    RoundedCornerShape(4.dp),
+                )
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Text(
-                text = displayText,
-                color = Color.White,
+                text = if (isFailed) "SIGNAL FAILED" else displayText,
+                color = if (isFailed) Color(0xFFFF6666) else Color.White,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,

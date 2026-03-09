@@ -14,6 +14,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
@@ -97,6 +98,9 @@ class MagiWebSocketClient(
     }
 
     fun send(text: String): Boolean = ws?.send(text) ?: false
+
+    fun sendBinary(data: ByteArray): Boolean =
+        ws?.send(data.toByteString(0, data.size)) ?: false
 
     fun disconnect() {
         shouldReconnect.set(false)

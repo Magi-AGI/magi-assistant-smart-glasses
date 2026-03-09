@@ -70,6 +70,14 @@ object ProtocolSerializer {
         return """{"type":"session.raw","sessionId":${jsonString(msg.sessionId)},"data":${jsonString(msg.data)}}"""
     }
 
+    fun serializeResync(sessionId: String): String {
+        return """{"type":"session.resync","sessionId":${jsonString(sessionId)}}"""
+    }
+
+    fun serializeSessionRestart(sessionId: String): String {
+        return """{"type":"session.restart","sessionId":${jsonString(sessionId)}}"""
+    }
+
     private fun jsonString(value: String): String {
         val escaped = value
             .replace("\\", "\\\\")

@@ -59,10 +59,10 @@ class GlassesActivity : ComponentActivity() {
             onReleased = { stopVoiceCapture() },
         )
 
-        // Wire audio chunks to coordinator — only send after server is ready
-        audioCapture.onChunk = { base64Data, seq ->
+        // Wire audio chunks to coordinator — binary frames, only send after server is ready
+        audioCapture.onChunk = { pcmData, seq ->
             if (audioStreamReady) {
-                coordinatorClient.sendAudioChunk(base64Data, seq)
+                coordinatorClient.sendAudioChunkBinary(pcmData, seq)
             }
         }
 
@@ -137,6 +137,7 @@ class GlassesActivity : ComponentActivity() {
 
     private fun startVoiceCapture() {
         if (!hudState.isOperator) return
+        if (hudState.isCurrentSessionExited) return
         val sessionId = hudState.currentSessionId.value
         if (sessionId.isEmpty()) return
 

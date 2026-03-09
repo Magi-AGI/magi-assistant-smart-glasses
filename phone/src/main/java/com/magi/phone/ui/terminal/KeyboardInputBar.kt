@@ -27,8 +27,22 @@ fun KeyboardInputBar(
     onSend: (String) -> Unit,
     onTakeControl: () -> Unit,
     modifier: Modifier = Modifier,
+    isSessionExited: Boolean = false,
 ) {
     var text by remember { mutableStateOf("") }
+
+    if (isSessionExited) {
+        Text(
+            text = "Session exited",
+            color = Color.Gray,
+            fontSize = 14.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+        )
+        return
+    }
 
     if (!isOperator) {
         Button(

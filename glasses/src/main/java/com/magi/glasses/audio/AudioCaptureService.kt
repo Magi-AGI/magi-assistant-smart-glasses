@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.util.Base64
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +34,7 @@ class AudioCaptureService(
     private var captureJob: Job? = null
     private var chunkSeq = 0
 
-    var onChunk: ((base64Data: String, seq: Int) -> Unit)? = null
+    var onChunk: ((pcmData: ByteArray, seq: Int) -> Unit)? = null
 
     fun start(): Boolean {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -73,9 +72,8 @@ class AudioCaptureService(
             while (isActive) {
                 val bytesRead = audioRecord?.read(buffer, 0, CHUNK_SIZE) ?: break
                 if (bytesRead > 0) {
-                    val data = if (bytesRead == CHUNK_SIZE) buffer else buffer.copyOf(bytesRead)
-                    val base64 = Base64.encodeToString(data, Base64.NO_WRAP)
-                    onChunk?.invoke(base64, ++chunkSeq)
+                    val data = if (bytesRead == CHUNK_SIZE) buffer.copyOf() else buffer.copyOf(bytesRead)
+                    onChunk?.invoke(data, ++chunkSeq)
                 }
             }
         }

@@ -179,6 +179,25 @@ class CoordinatorClient(
         send(ProtocolMessage.SessionRaw(sessionId, data))
     }
 
+    fun requestResync(sessionId: String) {
+        wsClient.send(ProtocolSerializer.serializeResync(sessionId))
+    }
+
+    fun restartSession(sessionId: String) {
+        wsClient.send(ProtocolSerializer.serializeSessionRestart(sessionId))
+    }
+
+    /** Send audio chunk as binary WebSocket frame: 4-byte BE seq + raw PCM. */
+    fun sendAudioChunkBinary(pcmData: ByteArray, seq: Int) {
+        val frame = ByteArray(4 + pcmData.size)
+        frame[0] = (seq shr 24 and 0xFF).toByte()
+        frame[1] = (seq shr 16 and 0xFF).toByte()
+        frame[2] = (seq shr 8 and 0xFF).toByte()
+        frame[3] = (seq and 0xFF).toByte()
+        System.arraycopy(pcmData, 0, frame, 4, pcmData.size)
+        wsClient.sendBinary(frame)
+    }
+
     /** Force-close if hello.ok not received within timeout. Triggers backoff retry. */
     private fun startHandshakeTimeout() {
         handshakeTimeoutJob?.cancel()
@@ -190,13 +209,25 @@ class CoordinatorClient(
     }
 
     private fun sendHello() {
-        val hello = ProtocolMessage.ClientHello(
-            token = token,
-            cols = cols,
-            rows = rows,
-            deviceType = deviceType,
-        )
-        wsClient.send(ProtocolSerializer.serialize(hello))
+        // Build hello JSON manually to include caps array
+        val sb = StringBuilder()
+        sb.append("""{"type":"client.hello","token":""")
+        sb.append(jsonString(token))
+        sb.append(""","grid":{"cols":$cols,"rows":$rows}""")
+        sb.append(""","deviceType":${jsonString(deviceType)}""")
+        sb.append(""","caps":["delta","binary_audio"]""")
+        sb.append("}")
+        wsClient.send(sb.toString())
+    }
+
+    private fun jsonString(value: String): String {
+        val escaped = value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        return "\"$escaped\""
     }
 
     private fun send(msg: ProtocolMessage) {

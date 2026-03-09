@@ -33,9 +33,12 @@ fun PhoneTerminalScreen(
     lines: List<String>,
     sessionName: String,
     isOperator: Boolean,
+    sessionExited: Int?,
+    signalFeedback: String?,
     onSendInput: (String) -> Unit,
     onSendRaw: (String) -> Unit,
     onTakeControl: () -> Unit,
+    onRestart: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -102,6 +105,54 @@ fun PhoneTerminalScreen(
             )
         }
 
+        // Session exited banner
+        if (sessionExited != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFB71C1C))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (sessionExited == -1) "Session exited" else "Session exited (code $sessionExited)",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isOperator) {
+                    Text(
+                        text = "RESTART",
+                        color = Color(0xFF81D4FA),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .clickable { onRestart() }
+                            .padding(start = 8.dp),
+                    )
+                }
+            }
+        }
+
+        // Signal feedback banner
+        if (signalFeedback != null) {
+            val isFailed = signalFeedback == "FAILED"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isFailed) Color(0xFFB71C1C) else Color(0xFF2E7D32))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = if (isFailed) "Signal failed" else "Signal sent: $signalFeedback",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+
         // Terminal output — scrollable
         LazyColumn(
             state = listState,
@@ -121,14 +172,15 @@ fun PhoneTerminalScreen(
             }
         }
 
-        // Special key bar (only when operator)
-        if (isOperator) {
+        // Special key bar (only when operator and session alive)
+        if (isOperator && sessionExited == null) {
             SpecialKeyBar(onKey = onSendRaw)
         }
 
         // Keyboard input bar
         KeyboardInputBar(
             isOperator = isOperator,
+            isSessionExited = sessionExited != null,
             onSend = onSendInput,
             onTakeControl = { showClaimDialog = true },
         )
