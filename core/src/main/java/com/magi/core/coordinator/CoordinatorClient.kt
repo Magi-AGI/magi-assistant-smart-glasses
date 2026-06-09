@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
@@ -97,10 +96,9 @@ class CoordinatorClient(
             }
         }
 
-        // Parse inbound messages — drop(1) skips the stale StateFlow replay value
+        // Parse inbound messages
         messageCollectorJob = scope.launch {
-            wsClient.lastMessage.drop(1).collect { raw ->
-                if (raw == null) return@collect
+            wsClient.messages.collect { raw ->
                 val msg = ProtocolParser.parse(raw) ?: return@collect
 
                 // Advance state machine on hello.ok

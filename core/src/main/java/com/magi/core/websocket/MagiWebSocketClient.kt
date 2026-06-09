@@ -5,8 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -30,8 +33,8 @@ class MagiWebSocketClient(
     private val _state = MutableStateFlow<WebSocketState>(WebSocketState.Disconnected)
     val state: StateFlow<WebSocketState> = _state.asStateFlow()
 
-    private val _messages = MutableStateFlow<String?>(null)
-    val lastMessage: StateFlow<String?> = _messages.asStateFlow()
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var ws: WebSocket? = null
     private var url: String = ""
@@ -69,7 +72,7 @@ class MagiWebSocketClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                _messages.value = text
+                _messages.tryEmit(text)
                 // Simple ping/pong RTT: if message starts with "pong:" extract send timestamp
                 if (text.startsWith("pong:")) {
                     val sendTime = text.removePrefix("pong:").trim().toLongOrNull()
